@@ -1,0 +1,15 @@
+.env
+.env.*
+!.env.example
+*.bak
+*.db
+*.db-shm
+*.db-wal
+*.log
+*.pem
+*.keystore
+*.jks
+keystore.properties
+node_modules/
+data/
+reports/
