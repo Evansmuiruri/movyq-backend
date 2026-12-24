@@ -141,8 +141,13 @@ function sessionRevocation(req, res, next) {
     try { decoded = jwt.verify(header.slice(7), process.env.JWT_SECRET); } catch (e) { return next(); } // the normal check reports bad tokens
     if (!decoded || decoded.role === 'staff' || decoded.adm || !decoded.id) return next();
     try {
-        const row = getDb().prepare('SELECT tokens_valid_after FROM users WHERE id = ?').get(decoded.id);
-        if (row && Number(decoded.iat || 0) < Number(row.tokens_valid_after || 0)) {
+        const row = getDb().prepare('SELECT tokens_valid_after, token_version FROM users WHERE id = ?').get(decoded.id);
+        const tokenRevoked = row && (
+            decoded.sv !== undefined
+                ? Number(decoded.sv) !== Number(row.token_version || 0)
+                : Number(decoded.iat || 0) < Number(row.tokens_valid_after || 0)
+        );
+        if (tokenRevoked) {
             return res.status(401).json({ error: 'Your session was ended. Please sign in again.', session_ended: true });
         }
     } catch (e) { /* if the column is missing on an old database, do not block anyone */ }

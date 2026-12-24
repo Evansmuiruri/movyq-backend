@@ -2,7 +2,9 @@
 (function () {
   'use strict';
 
-  var API = '/api/admin';
+  var configuredApiBase = document.querySelector('meta[name="movyq-api-base"]');
+  var apiBase = configuredApiBase && configuredApiBase.content.trim().replace(/\/+$/, '');
+  var API = apiBase ? apiBase + '/admin' : '/api/admin';
   var TOKEN_KEY = 'pesamind_admin_token';
   var root = document.getElementById('app');
   var state = { tab: 'overview', admin: null };

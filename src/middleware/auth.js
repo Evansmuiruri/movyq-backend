@@ -35,6 +35,7 @@ function generateToken(user, deviceId) {
       id: user.id, 
       email: user.email,
       name: user.name,
+      sv: Number(user.token_version || 0),
       ...(deviceId ? { did: String(deviceId) } : {})
     },
     process.env.JWT_SECRET,

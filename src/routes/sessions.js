@@ -11,7 +11,12 @@ router.post('/sign-out-everywhere', (req, res) => {
     try {
         const db = getDb();
         if (req.user.role === 'staff') return res.status(403).json({ error: 'Only the account owner can do this.' });
-        db.prepare("UPDATE users SET tokens_valid_after = CAST(strftime('%s', 'now') AS INTEGER) + 1 WHERE id = ?").run(req.user.id);
+        db.prepare(`
+            UPDATE users
+            SET tokens_valid_after = CAST(strftime('%s', 'now') AS INTEGER) + 1,
+                token_version = token_version + 1
+            WHERE id = ?
+        `).run(req.user.id);
         db.prepare('UPDATE user_devices SET is_active = 0 WHERE user_id = ?').run(req.user.id);
         db.prepare('INSERT INTO audit_logs (user_id, action, module, details, status) VALUES (?, ?, ?, ?, ?)')
             .run(req.user.id, 'sign_out_everywhere', 'security', '{}', 'success');
