@@ -2,8 +2,8 @@
  * Sends email through any SMTP service (Gmail app password, Brevo, Mailgun, Zoho, SendGrid SMTP, and so on).
  * Set SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS and MAIL_FROM in the backend .env.
  *
- * Outside production, when SMTP is not set up, the message is printed in the server console so sign-up can still
- * be tried on a laptop. In production a missing SMTP setup is an error, because nobody could receive their code.
+ * SMTP is required in every environment. Logging a verification code locally would claim delivery while leaving
+ * the user unable to receive it.
  */
 let sender = null; // tests replace this with __setSender
 
@@ -31,13 +31,9 @@ async function sendMail({ to, subject, text, html }) {
     if (sender) return sender({ to, subject, text, html });
 
     if (!smtpConfigured()) {
-        if (process.env.NODE_ENV === 'production') {
-            const err = new Error('Email is not configured on the server (SMTP_HOST, SMTP_USER, SMTP_PASS).');
-            err.code = 'EMAIL_NOT_CONFIGURED';
-            throw err;
-        }
-        console.log(`\n[DEV EMAIL - SMTP not set up, message not sent]\nTo: ${to}\nSubject: ${subject}\n${text}\n`);
-        return { dev: true };
+        const err = new Error('Email is not configured on the server (SMTP_HOST, SMTP_USER, SMTP_PASS).');
+        err.code = 'EMAIL_NOT_CONFIGURED';
+        throw err;
     }
 
     if (!transport) transport = buildTransport();

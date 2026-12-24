@@ -111,6 +111,83 @@ const userCount = (email) => db.prepare('SELECT COUNT(*) AS n FROM users WHERE l
         ok(await api('POST', '/api/auth/login', { ip: '5.5.5.5', body: { email: 'WANJIRU@example.com', password: 'Mchele2026!' } }), 200);
     });
 
+    await test('password reset sends a code and changes the password only after code confirmation', async () => {
+        ok(await reg('reset-me@example.com'), 200);
+        ok(await api('POST', '/api/auth/verify-email', {
+            body: { email: 'reset-me@example.com', code: lastCode('reset-me@example.com'), password: 'Mchele2026!' },
+        }), 201);
+
+        const request = await api('POST', '/api/auth/forgot-password', { body: { email: 'RESET-ME@example.com' } });
+        ok(request);
+        assert.match(request.body.message, /If an account exists/);
+        assert.match(lastCode('reset-me@example.com'), /^\d{6}$/);
+        const oldSession = await api('POST', '/api/auth/login', {
+            body: { email: 'reset-me@example.com', password: 'Mchele2026!' },
+        });
+        ok(oldSession);
+
+        const weakPassword = await api('POST', '/api/auth/reset-password', {
+            body: { email: 'reset-me@example.com', code: lastCode('reset-me@example.com'), new_password: '12345678' },
+        });
+        ok(weakPassword, 400);
+
+        const wrong = await api('POST', '/api/auth/reset-password', {
+            body: { email: 'reset-me@example.com', code: '000000', new_password: 'NewSafePass2026' },
+        });
+        ok(wrong, 400);
+        assert.strictEqual((await api('POST', '/api/auth/login', {
+            body: { email: 'reset-me@example.com', password: 'Mchele2026!' },
+        })).status, 200);
+
+        const reset = await api('POST', '/api/auth/reset-password', {
+            body: { email: 'reset-me@example.com', code: lastCode('reset-me@example.com'), new_password: 'NewSafePass2026' },
+        });
+        ok(reset);
+        assert.match(reset.body.message, /reset successfully/);
+        assert.strictEqual((await api('POST', '/api/auth/login', {
+            body: { email: 'reset-me@example.com', password: 'Mchele2026!' },
+        })).status, 401);
+        const newSession = await api('POST', '/api/auth/login', {
+            body: { email: 'reset-me@example.com', password: 'NewSafePass2026' },
+        });
+        ok(newSession);
+        ok(await api('GET', '/api/settings/profile', { token: oldSession.body.token }), 401);
+        assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM password_resets WHERE email = ?').get('reset-me@example.com').n, 0);
+
+        ok(await api('POST', '/api/auth/forgot-password', { body: { email: 'reset-me@example.com' } }));
+        ok(await api('DELETE', '/api/settings/account', {
+            token: newSession.body.token, body: { password: 'NewSafePass2026' },
+        }));
+        assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM password_resets WHERE email = ?').get('reset-me@example.com').n, 0);
+    });
+
+    await test('password reset responses do not reveal whether an email is registered', async () => {
+        const existing = await api('POST', '/api/auth/forgot-password', { body: { email: 'wanjiru@example.com' } });
+        const missing = await api('POST', '/api/auth/forgot-password', { body: { email: 'missing@example.com' } });
+        ok(existing);
+        ok(missing);
+        assert.deepStrictEqual(existing.body, missing.body);
+    });
+
+    await test('missing SMTP configuration fails signup instead of claiming an email was sent', async () => {
+        const smtpEnv = ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASS'].map((key) => [key, process.env[key]]);
+        smtpEnv.forEach(([key]) => delete process.env[key]);
+        mailer.__setSender(null);
+        try {
+            const result = await reg('smtp-missing@example.com');
+            ok(result, 503);
+            assert.strictEqual(userCount('smtp-missing@example.com'), 0);
+            assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM pending_signups WHERE email = ?').get('smtp-missing@example.com').n, 0);
+        } finally {
+            smtpEnv.forEach(([key, value]) => { if (value !== undefined) process.env[key] = value; });
+            mailer.__setSender(async (msg) => {
+                if (failNextSend) { failNextSend = false; throw new Error('smtp down'); }
+                inbox.push(msg);
+                return { ok: true };
+            });
+        }
+    });
+
     await test('signing up again with a registered email is refused', async () => {
         ok(await reg('wanjiru@example.com'), 409);
     });

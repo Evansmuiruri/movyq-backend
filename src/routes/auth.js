@@ -5,7 +5,8 @@ const { generateToken, authenticateToken } = require('../middleware/auth');
 const { bindDeviceToUser } = require('../utils/activation');
 const {
     CODE_TTL_SECONDS, RESEND_COOLDOWN_SECONDS, MAX_SENDS_PER_HOUR, MAX_WRONG_CODES,
-    normalizeEmail, isValidEmail, nowSeconds, newCode, hashCode, codeMatches, sendVerificationEmail,
+    normalizeEmail, isValidEmail, nowSeconds, newCode, hashCode, codeMatches,
+    sendVerificationEmail, sendPasswordResetEmail,
 } = require('../utils/emailVerification');
 
 const router = express.Router();
@@ -264,6 +265,107 @@ router.post('/resend-code', async (req, res) => {
     } catch (error) {
         console.error('Resend code error:', error);
         res.status(500).json({ error: 'Could not send a new code' });
+    }
+});
+
+// ============================================
+// PASSWORD RESET
+// ============================================
+
+router.post('/forgot-password', async (req, res) => {
+    const email = normalizeEmail(req.body && req.body.email);
+    if (!isValidEmail(email)) return res.status(400).json({ error: 'Please enter a valid email address' });
+
+    try {
+        const db = getDb();
+        const user = db.prepare('SELECT id FROM users WHERE lower(email) = ?').get(email);
+        if (!user) {
+            return res.json({ message: 'If an account exists for this email, a password reset code has been sent.' });
+        }
+
+        const now = nowSeconds();
+        const pending = db.prepare('SELECT * FROM password_resets WHERE email = ?').get(email);
+        if (pending) {
+            if (pending.last_sent_at + RESEND_COOLDOWN_SECONDS > now) {
+                return res.json({ message: 'If an account exists for this email, a password reset code has been sent.' });
+            }
+            const freshWindow = now - pending.first_sent_at < 3600;
+            if (freshWindow && pending.sends >= MAX_SENDS_PER_HOUR) {
+                return res.json({ message: 'If an account exists for this email, a password reset code has been sent.' });
+            }
+        }
+
+        const code = newCode();
+        const freshWindow = pending && now - pending.first_sent_at < 3600;
+        db.prepare(`
+            INSERT INTO password_resets (email, user_id, code_hash, expires_at, attempts, sends, first_sent_at, last_sent_at)
+            VALUES (?, ?, ?, ?, 0, 1, ?, ?)
+            ON CONFLICT(email) DO UPDATE SET
+                user_id = excluded.user_id, code_hash = excluded.code_hash, expires_at = excluded.expires_at, attempts = 0,
+                sends = ?, first_sent_at = ?, last_sent_at = ?
+        `).run(
+            email, user.id, hashCode(code, email), now + CODE_TTL_SECONDS, now, now,
+            freshWindow ? pending.sends + 1 : 1, freshWindow ? pending.first_sent_at : now, now
+        );
+
+        try {
+            await sendPasswordResetEmail(email, code);
+        } catch (error) {
+            db.prepare('DELETE FROM password_resets WHERE email = ?').run(email);
+            console.error('Password reset email failed:', error.code === 'EMAIL_NOT_CONFIGURED' ? error.message : error);
+            return res.status(503).json({ error: 'We could not send the password reset email. Please try again later.' });
+        }
+        return res.json({ message: 'If an account exists for this email, a password reset code has been sent.' });
+    } catch (error) {
+        console.error('Password reset request error:', error);
+        return res.status(500).json({ error: 'Could not request a password reset' });
+    }
+});
+
+router.post('/reset-password', async (req, res) => {
+    const email = normalizeEmail(req.body && req.body.email);
+    const code = String((req.body && req.body.code) || '').trim();
+    const newPassword = req.body && req.body.new_password;
+    if (!isValidEmail(email) || !/^\d{6}$/.test(code)) {
+        return res.status(400).json({ error: 'Enter a valid email and the 6-digit code from your email' });
+    }
+    if (typeof newPassword !== 'string' || !newPassword) {
+        return res.status(400).json({ error: 'A new password is required' });
+    }
+
+    try {
+        const db = getDb();
+        const pending = db.prepare('SELECT * FROM password_resets WHERE email = ?').get(email);
+        if (!pending) return res.status(400).json({ error: 'No password reset is waiting for this email. Request a new code.' });
+        if (pending.attempts >= MAX_WRONG_CODES) {
+            db.prepare('DELETE FROM password_resets WHERE email = ?').run(email);
+            return res.status(429).json({ error: 'Too many wrong codes. Request a new code.' });
+        }
+        if (nowSeconds() > pending.expires_at) {
+            db.prepare('DELETE FROM password_resets WHERE email = ?').run(email);
+            return res.status(400).json({ error: 'That code has expired. Request a new code.' });
+        }
+        if (!codeMatches(code, email, pending.code_hash)) {
+            const attempts = pending.attempts + 1;
+            if (attempts >= MAX_WRONG_CODES) {
+                db.prepare('DELETE FROM password_resets WHERE email = ?').run(email);
+                return res.status(429).json({ error: 'Too many wrong codes. Request a new code.' });
+            }
+            db.prepare('UPDATE password_resets SET attempts = ? WHERE email = ?').run(attempts, email);
+            const left = MAX_WRONG_CODES - attempts;
+            return res.status(400).json({ error: `That code is not right. ${left} ${left === 1 ? 'try' : 'tries'} left.` });
+        }
+
+        const passwordHash = await bcrypt.hash(newPassword, 10);
+        db.transaction(() => {
+            const result = db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(passwordHash, pending.user_id);
+            if (!result.changes) throw new Error('The account for this reset code no longer exists.');
+            db.prepare('DELETE FROM password_resets WHERE email = ?').run(email);
+        })();
+        return res.json({ message: 'Password reset successfully. Sign in with your new password.' });
+    } catch (error) {
+        console.error('Password reset error:', error);
+        return res.status(500).json({ error: 'Could not reset your password' });
     }
 });
 

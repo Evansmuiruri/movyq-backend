@@ -50,7 +50,30 @@ async function sendVerificationEmail(email, name, code) {
     return sendMail({ to: email, subject: `${code} is your MovyQ verification code`, text, html });
 }
 
+async function sendPasswordResetEmail(email, code) {
+    const minutes = Math.round(CODE_TTL_SECONDS / 60);
+    const text = [
+        'Hello,',
+        '',
+        `Your MovyQ password reset code is ${code}.`,
+        `It works for ${minutes} minutes. Enter it in the app to choose a new password.`,
+        '',
+        'If you did not request a password reset, you can ignore this email.',
+        '',
+        'MovyQ. Optimizing Money. Creating Value. Delivering Quality Returns.',
+    ].join('\n');
+    const html = `<div style="font-family:Arial,Helvetica,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#0c263f">
+<h2 style="margin:0 0 4px;color:#0c263f">MovyQ</h2>
+<p style="margin:0 0 20px;color:#027d58;font-size:13px">Optimizing Money. Creating Value. Delivering Quality Returns.</p>
+<p>Your password reset code is</p>
+<p style="font-size:34px;letter-spacing:8px;font-weight:700;margin:12px 0;color:#0c263f">${code}</p>
+<p>It works for ${minutes} minutes. Enter it in the app to choose a new password.</p>
+<p style="color:#6b7280;font-size:13px">If you did not request a password reset, you can ignore this email.</p>
+</div>`;
+    return sendMail({ to: email, subject: `${code} is your MovyQ password reset code`, text, html });
+}
+
 module.exports = {
     CODE_TTL_SECONDS, RESEND_COOLDOWN_SECONDS, MAX_SENDS_PER_HOUR, MAX_WRONG_CODES,
-    normalizeEmail, isValidEmail, nowSeconds, newCode, hashCode, codeMatches, sendVerificationEmail,
+    normalizeEmail, isValidEmail, nowSeconds, newCode, hashCode, codeMatches, sendVerificationEmail, sendPasswordResetEmail,
 };

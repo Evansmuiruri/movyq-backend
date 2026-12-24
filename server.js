@@ -108,6 +108,7 @@ app.use('/api', apiHardening);                                                 /
 app.use('/api/*', sessionRevocation);                                          // ended sessions stay ended
 app.use('/api/auth/register', registerGuard);                                  // slow down mass sign-ups
 app.use('/api/auth/register', passwordPolicy('password'));                     // 8+ characters, letter and number, not common
+app.use('/api/auth/reset-password', passwordPolicy('new_password'));            // apply the same rules to recovered passwords
 app.use('/api/settings/password', passwordPolicy('new_password', ['PUT']));    // same rule when changing a password
 app.use('/api/auth', loginGuard);                                              // lock sign-in after repeated wrong passwords
 app.use('/api/auth', authRoutes);
